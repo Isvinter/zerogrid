@@ -6,27 +6,7 @@
 import { calendars, library, type LibraryQuery, type MadeCalendar, type OpenCalendar } from "./api";
 import { click } from "./books-selftest";
 import {
-  at,
-  button,
-  chosen,
-  clickTwice,
-  ctrlZ,
-  enterOn,
-  hasFocus,
-  input,
-  InSight,
-  instead,
-  isTold,
-  markOn,
-  NO_MS,
-  said,
-  shown,
-  SHOWN_MS,
-  spots,
-  ticks,
-  tiles,
-  choose,
-  type CalendarTools,
+  arrow, at, button, type CalendarTools, choose, chosen, clickTwice, ctrlZ, drag, enterOn, hasFocus, input, InSight, instead, isTold, markOn, NO_MS, said, shown, SHOWN_MS, spots, ticks, tiles,
 } from "./calendar-selftest-tools";
 import { pressKey, sleep, text, until, untilCore } from "./diagnostics";
 import { t } from "./i18n";
@@ -42,23 +22,6 @@ const photosOn = (made: MadeCalendar, page: number) => made.pages[page]!.fields.
 const focused = () => document.activeElement?.id ?? "";
 const undone = (what: string) => until(`"${what}" to be told`, () => said() === t("calendars.undone", { what }));
 const moving = () => document.querySelector<HTMLElement>("#calendar-stage .book-spot.moving");
-
-/** Moves the photo that is held by an arrow key, which is let go again. */
-function arrow(key: string): void {
-  pressKey(key);
-  document.activeElement!.dispatchEvent(new KeyboardEvent("keyup", { key, bubbles: true }));
-}
-
-/** Pulls `el` with the mouse in small steps. */
-function drag(el: HTMLElement, dx: number, dy: number): void {
-  const { left, top, width, height } = el.getBoundingClientRect();
-  const [x, y] = [left + width / 2, top + height / 2];
-  const send = (target: EventTarget, type: string, part: number, buttons: number) =>
-    target.dispatchEvent(new MouseEvent(type, { clientX: x + dx * part, clientY: y + dy * part, button: 0, buttons, bubbles: true, cancelable: true }));
-  send(document.elementFromPoint(x, y)!, "mousedown", 0, 1);
-  for (let i = 1; i <= 8; i++) send(document, "mousemove", i / 8, 1);
-  send(document, "mouseup", 1, 0);
-}
 
 /** Looks for photos in a month and in a year, with words and without; at the end nothing is looked for. */
 async function inThePeriod(field: HTMLInputElement): Promise<Record<string, boolean>> {

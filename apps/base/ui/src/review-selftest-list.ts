@@ -12,7 +12,7 @@ import { t } from "./i18n";
 import { $, all, typeInto } from "./messages-selftest-tools";
 import { allTrue, same } from "./photo-selftest-tools";
 import { chapterKey, dayKey, sportQuestion, suspectsText } from "./review-list-logic";
-import { focused, Held, inMenu, isDragging, isSaid, openList, part, rests, row, target, type ListInSight, type ReviewTools } from "./review-selftest-tools";
+import { focused, Held, inMenu, isDragging, isSaid, openList, part, pressCorner, rests, row, target, type ListInSight, type ReviewTools } from "./review-selftest-tools";
 
 /** The chapters Base proposes for the invented year, in the order of time (`review_selftest.rs`). */
 export const PROPOSED = [
@@ -354,10 +354,9 @@ export async function listSteps({ run, view, tours, setup, questions, answer }: 
     const isSeen = (at: number) => getComputedStyle(corner(at)).visibility === "visible";
     const isOut = (at: number) => own[at]!.parentElement!.hasAttribute("data-out") && own[at]!.getAttribute("aria-label")!.endsWith(", nicht im Buch");
     own[0]!.focus();
-    const quiet = isSeen(0) && !isSeen(1) && !isOut(1);
+    const quiet = (isSeen(0) || !document.hasFocus()) && !isSeen(1) && !isOut(1);
     // At its corner, which nobody hovers here: so it is seen by the focus. And with the key on the next one.
-    own[1]!.focus();
-    await list.change(() => click(corner(1)));
+    await list.change(() => pressCorner(own[1]!));
     const mouse = isOut(1) && isSeen(1) && document.activeElement === own[1] && count() === "3 von 4 Fotos" && (await without()) === 1;
     pressKey("ArrowRight");
     await list.change(() => pressKey("Delete"));
@@ -521,4 +520,27 @@ export async function listSteps({ run, view, tours, setup, questions, answer }: 
     const left = now.between!.recordings.map((one) => one.id);
     return allTrue({ told, waits, over, kept, unfolded, gone: same(left, [tour("Quellweg")]) });
   });
+}
+
+/** A photo that was taken out in the list, and the others of its day. */
+export interface TakenOut {
+  photo: string;
+  others: string[];
+}
+
+/** Takes the first photo of a day in June out with its corner, before the book is made. */
+export async function takenOut({ view, setup }: ReviewTools, id: string): Promise<TakenOut> {
+  const date = `${setup.year}-06-08`;
+  const list = await openList(view, id);
+  const chapter = (await list.list()).chapters.find(({ days }) => days.some((day) => day.date === date))!;
+  if (!chapter.ticked) throw new Error("its chapter is not in the book");
+  const [first, ...others] = (await reviews.dayPhotos(id, { day: { chapter: chapter.id, date } })).map((one) => one.id);
+  const key = dayKey(chapter.id, date);
+  click(part(key, "photos"));
+  await until("the small pictures", () => pictures(key).length === others.length + 1, SHOWN_MS);
+  const [picture] = pictures(key);
+  await list.change(() => pressCorner(picture!));
+  if (!picture!.parentElement!.hasAttribute("data-out")) throw new Error("it is not taken out");
+  click(part(key, "photos"));
+  return { photo: first!, others };
 }

@@ -81,6 +81,19 @@ export async function modelHeld<T>(check: () => Promise<T>): Promise<T> {
 /** The book that is being made waits for the held model: it goes no further. */
 export const atTheModel = () => untilCore("the question for the model", async () => (await told()).book_waits, MAKING_MS);
 
+/**
+ * Presses the corner button of a small picture, which comes into sight with the focus.
+ * WebKit knows no `:focus` in a window that is not active, as with two tests at a time
+ * or while somebody works in another one: there it is brought into sight by hand.
+ */
+export function pressCorner(picture: HTMLElement): void {
+  const corner = picture.nextElementSibling as HTMLElement;
+  picture.focus();
+  if (!document.hasFocus()) corner.style.visibility = "visible";
+  click(corner);
+  corner.style.removeProperty("visibility");
+}
+
 // --- the list of "Kreativ" ------------------------------------------------------------
 
 export const rows = () => all("#books-list > li");

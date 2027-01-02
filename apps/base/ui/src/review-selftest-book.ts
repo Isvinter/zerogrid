@@ -44,7 +44,7 @@ export async function save(kind: "screen" | "print"): Promise<Pdf & { told: stri
 }
 
 /** A print has empty pages at its end, up to a number that four divides. */
-const fills = ({ pages, blank_pages }: MadeReview, print: Pdf) => print.pages === pages.length + blank_pages && print.pages % 4 === 0 && blank_pages < 4;
+export const fills = ({ pages, blank_pages }: MadeReview, print: Pdf) => print.pages === pages.length + blank_pages && print.pages % 4 === 0 && blank_pages < 4;
 
 /** The family's review is too short to fill a print: Base adds empty pages and tells it. */
 export async function printWithEmptyPages(view: ReviewView, id: string): Promise<unknown> {

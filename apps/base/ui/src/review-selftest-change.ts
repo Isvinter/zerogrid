@@ -6,23 +6,25 @@
  */
 import { reviews, type MadeReview } from "./api";
 import { click, menuItem, seen } from "./books-selftest";
-import { button, clickTwice, ctrlZ, enterOn, hasFocus, input, instead, markOn, NO_MS, shown } from "./calendar-selftest-tools";
+import { arrow, button, clickTwice, ctrlZ, drag, enterOn, hasFocus, input, instead, markOn, NO_MS, shown } from "./calendar-selftest-tools";
 import { pressKey, sleep, text, until, untilCore } from "./diagnostics";
 import { t } from "./i18n";
 import { $, all, pressEnter, typeInto } from "./messages-selftest-tools";
 import { SHOWN_MS } from "./pages-selftest";
 import { allTrue, same } from "./photo-selftest-tools";
 import { deletedAfterQuestion, finished, inPageMenu, openBook, save } from "./review-selftest-book";
-import { at, chosen, enter, field, isSeen, photosOn, ReviewInSight, roomy, said, spots, tiles, undone } from "./review-selftest-pages";
+import { at, chosen, enter, field, isSeen, isTold, photosOn, ReviewInSight, roomy, said, spots, tiles, undone } from "./review-selftest-pages";
+import type { TakenOut } from "./review-selftest-list";
 import { act, rows, type ReviewTools } from "./review-selftest-tools";
 import { typingSteps } from "./review-selftest-typing";
-import { writingSteps } from "./review-selftest-writing";
+import { wholeSteps } from "./review-selftest-whole";
+import { leftOpen, writingSteps } from "./review-selftest-writing";
 
 const COPY = "Jahr zum Ändern";
 const focused = () => document.activeElement?.id ?? "";
 
-/** `id`: the finished review of the year. */
-export async function changeSteps(tools: ReviewTools, id: () => string): Promise<void> {
+/** `id`: the finished review of the year. `out`: the photos that were taken out in its list, see `takenOut`. */
+export async function changeSteps(tools: ReviewTools, id: () => string, out: () => TakenOut): Promise<void> {
   const { run, view } = tools;
   let original = "";
   let book: ReviewInSight;
@@ -52,12 +54,15 @@ export async function changeSteps(tools: ReviewTools, id: () => string): Promise
   await photoSteps(tools, () => book);
   await typingSteps(tools, () => book);
   await writingSteps(tools, () => book);
+  await wholeSteps(tools, () => book, out);
 
   await run("copy_deleted_and_the_first_one_as_it_was", async () => {
     await openBook(view, book.id);
+    const empty = await leftOpen(tools, book);
     const before = rows().length;
     const deleted = await deletedAfterQuestion(tools, book.id);
-    return allTrue({ deleted: deleted === true, rows: rows().length === before - 1 || before === 0, same: JSON.stringify(await reviews.open(id())) === original }, { deleted });
+    // What was written for it stays nowhere, also not out of sight.
+    return allTrue({ deleted: deleted === true, empty: empty(), rows: rows().length === before - 1 || before === 0, same: JSON.stringify(await reviews.open(id())) === original }, { deleted });
   });
 
   // To be taken back after the restart.
@@ -223,9 +228,9 @@ async function textSteps({ run, view }: ReviewTools, now: () => ReviewInSight): 
     await book.go(roomy(await book.made()).on);
     const before = await book.state();
     await book.write("place", "W".repeat(80));
-    const isTold = () => text("review-hints").includes(t("reviews.hint.long.place"));
-    const told = isTold();
-    return allTrue({ told, back: await book.back(before, 1), gone: !isTold() });
+    const hint = () => text("review-hints").includes(t("reviews.hint.long.place"));
+    const told = hint();
+    return allTrue({ told, back: await book.back(before, 1), gone: !hint() });
   });
 
   await run("saved_with_what_is_typed", async () => {
@@ -299,24 +304,39 @@ async function photoSteps({ run }: ReviewTools, now: () => ReviewInSight): Promi
       if (shown($("review-crop"))) break;
     }
     const crop = async () => (await book.page(on)).fields.find((one) => one.photo === photo)!.shown!;
-    const moving = () => document.querySelector("#review-stage .book-spot.moving");
-    await until("that it can be moved", () => !button("review-crop").disabled, SHOWN_MS);
-    click($("review-crop"));
-    await until("the photo that moves", () => moving() !== null && document.activeElement === moving(), SHOWN_MS);
+    const where = async () => JSON.stringify((await crop()).crop);
+    const proposed = await where();
+    const moving = () => document.querySelector<HTMLElement>("#review-stage .book-spot.moving");
+    const start = async () => {
+      await until("that it can be moved", () => !button("review-crop").disabled, SHOWN_MS);
+      click($("review-crop"));
+      await until("the photo that moves", () => moving() !== null && document.activeElement === moving(), SHOWN_MS);
+    };
+    await start();
+    // One of the two directions has room.
     for (const key of ["ArrowRight", "ArrowDown", "ArrowLeft", "ArrowUp"]) {
-      pressKey(key);
-      document.activeElement!.dispatchEvent(new KeyboardEvent("keyup", { key, bubbles: true }));
+      arrow(key);
       await sleep(100);
       if (shown($("review-crop-reset"))) break;
     }
-    await untilCore("the crop", async () => (await crop()).crop_edited, SHOWN_MS);
+    await untilCore("where the keys moved it", async () => (await where()) !== proposed, SHOWN_MS);
+    await book.change(() => click($("review-crop-reset")));
+    const reset = !(await crop()).crop_edited && (await where()) === proposed && moving() === null && hasFocus();
+    await start();
+    drag(moving()!, 40, 40);
+    await sleep(100);
+    if (!shown($("review-crop-reset"))) drag(moving()!, -40, -40);
+    await untilCore("where it was pulled to", async () => (await where()) !== proposed, SHOWN_MS);
+    // The click after the mouse let go did not end it.
+    const holds = moving() !== null && chosen() === `photo:${photo}`;
     click($("review-crop"));
     await book.drawn();
+    const own = (await crop()).crop_edited;
     await book.change(() => click($("review-crop-automatic")));
-    const automatic = !(await crop()).crop_edited;
+    const automatic = !(await crop()).crop_edited && (await where()) === proposed;
     pressKey("Escape");
-    for (let i = 0; i < 6 && (await book.state()) !== before; i++) await book.undo();
-    return allTrue({ automatic, back: (await book.state()) === before });
+    for (let i = 0; i < 8 && (await book.state()) !== before; i++) await book.undo();
+    return allTrue({ reset, holds, own, automatic, back: (await book.state()) === before });
   });
 
   await run("left_out_to_an_empty_page", async () => {
@@ -353,7 +373,7 @@ async function photoSteps({ run }: ReviewTools, now: () => ReviewInSight): Promi
     const before = await book.state();
     const fails = () => Promise.reject({ code: "review_photo_gone", message: "x" });
     const reason = t("error.review_photo_gone");
-    const isReason = (words: string) => said() === words && $("review-said").className === "book-said";
+    const isReason = (words: string) => said() === words && isTold(words);
     await instead(reviews, { change: fails }, async () => {
       click($("review-colour"));
       await until("the reason", () => isReason(reason), SHOWN_MS);

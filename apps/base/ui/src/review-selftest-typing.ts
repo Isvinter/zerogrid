@@ -1,21 +1,42 @@
 /**
  * The steps of the review self-test in which the user types or turns away while Base
  * still works on a change that puts pages in or takes them out, see
- * `review-selftest-change.ts`. The core answers late here; the focus and the `input`
- * events are those of the window.
+ * `review-selftest-change.ts`, and what becomes of a change the core refuses among
+ * others. The core answers late here; the focus and the `input` events are those of the
+ * window.
  */
 import { reviews } from "./api";
 import { click } from "./books-selftest";
-import { hasFocus, instead, NO_MS } from "./calendar-selftest-tools";
+import { hasFocus, instead, NO_MS, shown } from "./calendar-selftest-tools";
 import { gate, sleep, until, untilCore } from "./diagnostics";
 import { t } from "./i18n";
-import { $ } from "./messages-selftest-tools";
+import { $, all, pressEnter, typeInto } from "./messages-selftest-tools";
 import { SHOWN_MS } from "./pages-selftest";
 import { allTrue, same } from "./photo-selftest-tools";
-import { at, enter, field, keys, type ReviewInSight, said, twoPages } from "./review-selftest-pages";
+import { at, enter, field, isTold, keys, type ReviewInSight, roomy, said, twoPages } from "./review-selftest-pages";
 import type { ReviewTools } from "./review-selftest-tools";
 
-const works = () => document.querySelector(".review-works")!.textContent === t("reviews.edit.works");
+const working = () => document.querySelector<HTMLElement>(".review-works")!;
+const works = () => working().textContent === t("reviews.edit.works");
+
+/**
+ * While `run` runs, what is asked of the core is noted by its name, and refused with the
+ * code that `refuses` gives for it, if there is one; `n`: how many were asked for before.
+ */
+async function ordersOf<T>(refuses: (name: string, n: number) => string | false, run: (sent: string[]) => Promise<T>): Promise<T> {
+  const { change, undo } = reviews;
+  const sent: string[] = [];
+  const calls = {
+    change: ((id, edit) => {
+      const name = Object.keys(edit)[0]!;
+      const code = refuses(name, sent.length);
+      sent.push(name);
+      return code === false ? change(id, edit) : Promise.reject({ code, message: "x" });
+    }) satisfies typeof change,
+    undo: ((id) => (sent.push("undo"), undo(id))) satisfies typeof undo,
+  };
+  return instead(reviews, calls, () => run(sent));
+}
 
 /** Presses something, does `meanwhile` while the core does not answer, and then waits until it did. Returns what was asked of it. */
 async function late<T>(press: () => void, meanwhile: () => Promise<T>, answered: (now: T) => Promise<void>): Promise<string[]> {
@@ -33,7 +54,7 @@ async function late<T>(press: () => void, meanwhile: () => Promise<T>, answered:
     held.open();
     await answered(now);
     await sleep(NO_MS);
-  });
+  }).finally(held.open);
   return asked;
 }
 
@@ -145,6 +166,35 @@ export async function typingSteps({ run }: ReviewTools, now: () => ReviewInSight
     return allTrue({ title, only: same(asked, ["insert_page"]), back: await book.back(before, 1) }, { asked, focus: document.activeElement?.id });
   });
 
+  await run("told_in_full_that_base_works", async () => {
+    const book = now();
+    const { on } = twoPages(await book.made());
+    await book.go(on);
+    const before = await book.state();
+    const count = (await book.page(on)).fields.length === 1 ? 2 : 1;
+    await book.change(() => click($(`review-count-${count}`)));
+    const isBoth = shown($("review-proposed")) && shown($("review-undo"));
+    // In the side bar: a click of this test may scroll that.
+    const below = () => Math.round($("review-hints").getBoundingClientRect().top - $("review-sheet-title").getBoundingClientRect().top);
+    const where = [below()];
+    let whole = false;
+    await late(
+      () => click($("review-colour")),
+      async () => {
+        const { scrollWidth, clientWidth, scrollHeight, clientHeight } = working();
+        const { left, top, width, height } = working().getBoundingClientRect();
+        // Nothing lies over it.
+        const isFree = [0.05, 0.5, 0.95].every((part) => document.elementFromPoint(left + width * part, top + height / 2) === working());
+        whole = clientWidth > 0 && scrollWidth <= clientWidth && scrollHeight <= clientHeight && isFree;
+        where.push(below());
+      },
+      () => until("that it is done", () => !works(), SHOWN_MS),
+    );
+    await book.drawn();
+    where.push(below());
+    return allTrue({ isBoth, whole, calm: new Set(where).size === 1, back: await book.back(before, 2) }, { where });
+  });
+
   await run("nothing_lost_while_base_works", async () => {
     const book = now();
     const { on, behind } = twoPages(await book.made());
@@ -168,5 +218,47 @@ export async function typingSteps({ run }: ReviewTools, now: () => ReviewInSight
     const quiet = (await book.page(behind)).texts.every(({ text: one }) => !one.includes("wartet"));
     await book.drawn();
     return allTrue({ turned, sent, quiet, back: await book.back(before, steps) }, { asked });
+  });
+
+  await run("refused_change_stays_told", async () => {
+    const book = now();
+    const { on } = roomy(await book.made());
+    await book.go(on);
+    const before = await book.state();
+    const count = (await book.made()).pages.length;
+    const had = field("place").value;
+    const isReason = (code: "review_photo" | "review_values_away") => isTold(t(`error.${code}`));
+    const orders = ["place", "insert_page", "undo"];
+    let asked: string[] = [];
+    // A text that is refused, and at once another button.
+    const text_first = await ordersOf((name) => name === "place" && "review_photo", async (sent) => {
+      enter("place");
+      typeInto(field("place"), "Bei Opa");
+      pressEnter(field("place"));
+      click($("review-insert"));
+      await untilCore("the page", async () => (await book.made()).pages.length === count + 1, SHOWN_MS);
+      await sleep(NO_MS);
+      const stays = at() === on && isReason("review_photo") && field("place").value === "Bei Opa";
+      await book.undo();
+      // Taken back is the page. That leads to where it was, but sends no text: only who turns does.
+      const without = at() !== on && (await book.state()) === before && same((asked = [...sent]), orders);
+      await book.go(on);
+      await until("the reason", () => isReason("review_photo"), SHOWN_MS);
+      const again = same((asked = [...sent]), [...orders, "place"]) && field("place").value === "Bei Opa";
+      typeInto(field("place"), had);
+      pressEnter(field("place"));
+      return allTrue({ stays, without, again });
+    });
+    await book.goTo("cover");
+    const ticks = () => all("#review-optional input") as HTMLInputElement[];
+    const last = ticks().length - 1;
+    const quick = await ordersOf((_, n) => n === last && "review_values_away", async () => {
+      for (const tick of ticks()) click(tick);
+      await untilCore("the others", async () => (await book.made()).pages.length === count - last, SHOWN_MS);
+      await until("the reason", () => isReason("review_values_away"), SHOWN_MS);
+      await sleep(NO_MS);
+      return isReason("review_values_away") && ticks().every(({ checked }, i) => checked === (i === last));
+    });
+    return allTrue({ text_first: text_first === true, quick, back: await book.back(before, last) }, { text_first, asked });
   });
 }

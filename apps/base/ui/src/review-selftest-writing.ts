@@ -3,21 +3,41 @@
  * see `review-selftest-change.ts`. The played model knows two words, and has nothing to
  * say of a chapter without them: so the wish decides what comes.
  */
-import { reviews } from "./api";
+import { api, reviews } from "./api";
 import { click, seen } from "./books-selftest";
-import { hasFocus, instead, NO_MS } from "./calendar-selftest-tools";
-import { openView, sleep, text, until } from "./diagnostics";
+import { hasFocus, instead, NO_MS, SHOWN_MS } from "./calendar-selftest-tools";
+import { gate, openView, pressKey, sleep, text, until } from "./diagnostics";
 import { t } from "./i18n";
 import { $, pressEnter, typeInto } from "./messages-selftest-tools";
-import { SHOWN_MS } from "./pages-selftest";
 import { allTrue, same } from "./photo-selftest-tools";
-import { at, field, photosOf, type ReviewInSight } from "./review-selftest-pages";
+import { at, chosen, field, photosOf, spots, type ReviewInSight } from "./review-selftest-pages";
 import { atTheModel, message, modelHeld, type ReviewTools } from "./review-selftest-tools";
 
 const wish = () => $<HTMLTextAreaElement>("review-write-wish");
 const status = () => text("review-write-status");
 const proposed = () => text("review-write-proposed");
 const ready = () => seen("review-write-take");
+const unfold = async () => {
+  if (!seen("review-write-wish")) click($("review-write"));
+  await until("a model", () => $("review-write-ask").getAttribute("aria-disabled") === "false", SHOWN_MS);
+};
+/** Lets the model write, and waits for the proposal. */
+async function written(what: string): Promise<void> {
+  await unfold();
+  typeInto(wish(), what);
+  click($("review-write-ask"));
+  await until("the proposal", ready, SHOWN_MS);
+}
+
+/** Leaves a wish and a proposal at a chapter of a review that is deleted next: whether nothing of them is there then. */
+export async function leftOpen({ setup }: ReviewTools, book: ReviewInSight): Promise<() => boolean> {
+  const { pages } = await book.made();
+  await book.go(pages.findIndex(({ texts }) => texts.some(({ what }) => what === "text")));
+  const [[animal]] = setup.texts;
+  await written(animal);
+  if (wish().value !== animal || proposed() === "") throw new Error("nothing is written");
+  return () => wish().value === "" && proposed() === "" && status() === "";
+}
 /** How far something stands below the wish: that must not change when the words between them do. */
 const below = (id: string) => Math.round($(id).getBoundingClientRect().top - wish().getBoundingClientRect().top);
 
@@ -26,10 +46,6 @@ export async function writingSteps({ run, setup }: ReviewTools, now: () => Revie
   /** A chapter of whose keywords the model has nothing to say. */
   let [on, chapter] = [-1, -1];
   const stored = async () => (await now().page(on)).texts.find(({ what }) => what === "text")!.text;
-  const unfold = async () => {
-    if (!seen("review-write-wish")) click($("review-write"));
-    await until("a model", () => $("review-write-ask").getAttribute("aria-disabled") === "false", SHOWN_MS);
-  };
   let before = "";
 
   await run("nothing_good_enough", async () => {
@@ -115,11 +131,93 @@ export async function writingSteps({ run, setup }: ReviewTools, now: () => Revie
     // With its buttons, below all that stands beside the page.
     const { top, bottom } = $("review-write-take").getBoundingClientRect();
     const in_sight = top >= 0 && bottom <= window.innerHeight;
+    // The keys are for the proposal now, which may be longer than its room.
+    const focus = document.activeElement === $("review-write-proposed");
+    for (const key of ["ArrowRight", "ArrowLeft", "End", "Home", "ArrowLeft"]) pressKey(key);
+    await sleep(NO_MS);
+    const stays = at() === on;
     click($("review-write-keep"));
     click($("review-write-close"));
     const closed = !seen("review-write-wish") && document.activeElement === $("review-write");
     await book.undo();
-    return allTrue({ still, there, in_sight, closed });
+    return allTrue({ still, there, in_sight, focus, stays, closed });
+  });
+
+  await run("written_while_a_photo_is_chosen", async () => {
+    const book = now();
+    await book.go(on);
+    await unfold();
+    typeInto(wish(), animal);
+    await modelHeld(async () => {
+      pressEnter(wish());
+      await atTheModel();
+      click(spots("photo:")[0]!);
+      await until("the chosen photo", () => chosen() !== null && !seen("review-write-wish"));
+    });
+    await until("the news", () => message().startsWith(t("reviews.write.news.ready", { what: `Kapitel ${chapter + 1}` })), SHOWN_MS);
+    pressKey("Escape");
+    await until("the proposal", ready, SHOWN_MS);
+    const gone = message() === "";
+    click($("review-write-keep"));
+    click($("review-write-close"));
+    return allTrue({ gone, nothing: chosen() === null });
+  });
+
+  await run("stopped_before_the_model_is_asked", async () => {
+    const book = now();
+    await book.go(on);
+    const state = await book.state();
+    const held = gate();
+    const sent: string[] = [];
+    const { change, rewrite, stopRewriting } = reviews;
+    const calls = {
+      change: ((id, edit) => (sent.push("change"), held.opened.then(() => change(id, edit)))) satisfies typeof change,
+      rewrite: ((...its) => (sent.push("rewrite"), rewrite(...its))) satisfies typeof rewrite,
+      stopRewriting: (() => (sent.push("stop"), stopRewriting())) satisfies typeof stopRewriting,
+    };
+    const halted = await instead(reviews, calls, async () => {
+      click($("review-colour-chapter"));
+      await unfold();
+      typeInto(wish(), animal);
+      pressEnter(wish());
+      click($("review-write-stop"));
+      const stops = status() === t("reviews.write.stopping");
+      held.open();
+      await until("that it ended", () => status() === t("error.review_rewrite_stopped"), SHOWN_MS);
+      await sleep(NO_MS);
+      return stops && seen("review-write-ask");
+    }).finally(held.open);
+    click($("review-write-close"));
+    await book.drawn();
+    return allTrue({ halted, only: same(sent, ["change"]), back: await book.back(state, 1) }, { sent });
+  });
+
+  await run("failed_just_before_the_enter", async () => {
+    const book = now();
+    await book.go(on);
+    const held = gate();
+    let [asked, logged] = [0, 0];
+    const { log } = api;
+    const fails = () => (asked++, held.opened.then(() => Promise.reject({ code: "io", message: "x" })));
+    return instead(api, { log: ((...its) => (logged++, log(...its))) satisfies typeof log }, () =>
+      instead(reviews, { rewrite: fails }, async () => {
+        await unfold();
+        click($("review-write-ask"));
+        $("review-write-stop").focus();
+        held.open();
+        await until("why not", () => seen("review-write-ask") && status() !== "", SHOWN_MS);
+        const why = status();
+        const safe = document.activeElement === $("review-write-close");
+        // It is said each time the page is drawn, and logged once.
+        await book.go(on + 1);
+        await book.go(on);
+        const stays = status() === why && logged === 1;
+        $("review-write-close").focus();
+        pressKey("Enter");
+        await sleep(NO_MS);
+        return allTrue({ safe, stays, once: asked === 1, closed: !seen("review-write-wish") }, { logged, asked });
+      }),
+    );
   });
 
   await run("places_near_home_not_checked", async () => {

@@ -28,6 +28,8 @@ export async function reportSteps(always: string, ollama: string, steps: (run: R
       // Of others only the code, as they can name files.
       report[name] = e instanceof Error ? e.message : errorCode(e);
     }
+    // WebKit shows no focus in a window that is not active, and tells nobody of it.
+    if (report[name] !== true && !document.hasFocus()) report[name] = { window: "not active", came: report[name] };
     failed ||= report[name] !== true;
     layoutProblems().forEach((problem) => layout.add(`${name}: ${problem}`));
   };
