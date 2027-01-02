@@ -4,7 +4,7 @@ use time::Duration;
 use super::*;
 use crate::review::telling::testing::Made;
 use crate::review::testing::*;
-use crate::review::{DayKind, PhotoFrom, ReviewKind, ReviewPhoto, ReviewTour, Standing};
+use crate::review::{DayKind, PhotoFrom, ReviewKind, ReviewPhoto, ReviewTour, Standing, numbers};
 
 const KINDS: [ReviewKind; 3] = [ReviewKind::Outdoor, ReviewKind::Family, ReviewKind::Mixed];
 
@@ -26,11 +26,6 @@ fn without_place(mut photos: Vec<ReviewPhoto>) -> Vec<ReviewPhoto> {
 
 fn ski_tour(north: f64) -> ReviewTour {
     tour(9, Activity::SkiTour, day(), [km(north); 2])
-}
-
-/// One without values is on no page of numbers.
-fn counted(tour: ReviewTour) -> ReviewTour {
-    Made::with_values(tour, 12_000.0, 600.0)
 }
 
 /// Whether the day counts as one nobody recorded, which a list and a count have to
@@ -65,11 +60,11 @@ fn a_recording_of_another_kind_covers_a_day_within_25_km() {
 #[test]
 fn without_a_place_a_recording_away_covers_the_day_and_one_at_home_does_not() {
     let unknown = || without_place(mountains(70.0));
-    assert!(!is_unrecorded(unknown(), Some(counted(ski_tour(70.0)))));
-    assert!(is_unrecorded(unknown(), Some(counted(ski_tour(0.0)))));
+    assert!(!is_unrecorded(unknown(), Some(ski_tour(70.0))));
+    assert!(is_unrecorded(unknown(), Some(ski_tour(0.0))));
     assert!(is_unrecorded(mountains(70.0), Some(ski_tour(0.0))));
     // Nobody knows where the recording was.
-    let mut nowhere = counted(ski_tour(0.0));
+    let mut nowhere = ski_tour(0.0);
     nowhere.line.clear();
     assert!(!is_unrecorded(unknown(), Some(nowhere.clone())));
     assert!(!is_unrecorded(mountains(70.0), Some(nowhere.clone())));
@@ -80,22 +75,37 @@ fn without_a_place_a_recording_away_covers_the_day_and_one_at_home_does_not() {
     assert!(is_unrecorded(photos, Some(nowhere)));
 }
 
-/// Else the day would be in neither of the numbers.
+/// Photos without a place and a time are never put on a tour. That they are there does not make
+/// a day of it nobody recorded, whether the tour counts or not.
 #[test]
-fn a_recording_that_does_not_count_covers_only_what_is_near() {
-    let mut partly = counted(ski_tour(70.0));
+fn a_recorded_day_stays_one_beside_photos_nobody_knows_more_of() {
+    let mut partly = Made::with_values(ski_tour(70.0), 12_000.0, 600.0);
     partly.standing = Standing::PartlyCar;
-    for tour in [ski_tour(70.0), partly] {
-        assert!(!is_unrecorded(mountains(70.0), Some(tour.clone())));
-        assert!(is_unrecorded(
-            without_place(mountains(70.0)),
-            Some(tour.clone())
-        ));
-        let mut nowhere = tour;
-        nowhere.line.clear();
-        assert!(is_unrecorded(mountains(70.0), Some(nowhere.clone())));
-        assert!(is_unrecorded(without_place(mountains(70.0)), Some(nowhere)));
+    let mut nowhere = partly.clone();
+    nowhere.line.clear();
+    let mut in_chapters = 0;
+    for tour in [partly, nowhere, ski_tour(70.0)] {
+        for (of_it, kind) in [8, 0].into_iter().flat_map(|n| KINDS.map(|kind| (n, kind))) {
+            let mut input = at_home();
+            // Without one that counts there are no numbers at all.
+            let in_may = crate::review::testing::tour(1, Activity::Bike, date(5, 1), [km(40.0); 2]);
+            let in_may = Made::with_values(in_may, 12_000.0, 600.0);
+            input.tours.extend([tour.clone(), in_may]);
+            let own = views(100, day(), of_it, "Skitour", km(70.0));
+            input.photos.extend(from(own, PhotoFrom::Tour(tour.id)));
+            let mut others = without_place(views(200, day(), 4, "Skitour", km(70.0)));
+            others.iter_mut().for_each(|p| p.offer.taken = at(day(), 0));
+            input.photos.extend(others);
+            let outline = outlined(&input, kind);
+            assert!(outline.loose.is_empty());
+            assert!(unrecorded_days(&outline, &input).is_empty());
+            let page = numbers(&input, &outline);
+            assert_eq!((&*page.figures[0].0, &*page.unrecorded), ("1", ""));
+            in_chapters += outline.chapters.len();
+        }
     }
+    // The tour in a chapter, and in none.
+    assert_eq!(in_chapters, 6);
 }
 
 #[test]

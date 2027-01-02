@@ -71,7 +71,8 @@ fn year(photos: u128, far: Option<ReviewTour>) -> ReviewInput {
 }
 
 /// The day is in exactly one of the two numbers, whichever of its photos are in the book, and
-/// the list says what the book says.
+/// the list says what the book says. Only if nobody knows where the day or the tour was, it is
+/// taken for one of the tour, and is in no number if the tour does not count.
 #[test]
 fn a_day_outdoors_is_counted_once_whatever_is_left_of_its_photos() {
     let days = |days: &[u8]| -> Vec<Date> { days.iter().map(|day| date(2, *day)).collect() };
@@ -102,13 +103,19 @@ fn a_day_outdoors_is_counted_once_whatever_is_left_of_its_photos() {
         let ids = |first: u128| (first..first + photos).map(Uuid::from_u128);
         let (placed, all) = (ids(1_000), ids(1_000).chain(ids(2_000)));
         let (placed, all): (Vec<Uuid>, Vec<Uuid>) = (placed.collect(), all.collect());
-        for (left, input, out) in [
-            ("all photos", &input, &[][..]),
-            ("no photo", &input, &all),
-            ("only photos without a place", &input, &placed),
-            ("no place was ever known", &nowhere, &[]),
-            ("nor is any photo left", &nowhere, &all),
+        // Whether the day has a place, and the tour, if it is in the book at all.
+        for (left, input, has_place, out) in [
+            ("all photos", &input, true, &[][..]),
+            ("no photo", &input, true, &all),
+            ("only photos without a place", &input, true, &placed),
+            ("no place was ever known", &nowhere, false, &[]),
+            ("nor is any photo left", &nowhere, false, &all),
         ] {
+            let in_book = far.as_ref().filter(|far| {
+                let is_out = *tour == "the user leaves it out";
+                !is_out && far.standing != Standing::LeftOut
+            });
+            let may_be_of_it = in_book.is_some_and(|far| !has_place || far.line.is_empty());
             let mut outline = outlined(input, ReviewKind::Outdoor);
             assert_eq!(outline.chapters.len(), usize::from(photos == 12));
             if *tour == "the user leaves it out" {
@@ -125,7 +132,7 @@ fn a_day_outdoors_is_counted_once_whatever_is_left_of_its_photos() {
             let is_told = page.unrecorded == "Dazu kommt 1 Tag draußen ohne Aufzeichnung.";
             let days = unrecorded_days(&printed, &without);
             if recorded != counted.len() + 1
-                || is_told == counted.contains(&day())
+                || is_told == (counted.contains(&day()) || may_be_of_it)
                 || unrecorded_days(&outline, input) != days
             {
                 wrong.push(format!("{tour}, {left}: {recorded}, {}", page.unrecorded));

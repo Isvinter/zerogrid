@@ -6,13 +6,10 @@ use time::Date;
 use uuid::Uuid;
 
 use super::home::{home, is_away, metres};
-use super::numbers::{counts, days_of};
 use super::outdoor::outdoor_days;
 use super::outline::day;
 use super::pieces::Piece;
-use super::{
-    LinePoint, Outline, OutlineDay, PhotoFrom, ReviewInput, ReviewPhoto, ReviewTour, Standing,
-};
+use super::{LinePoint, Outline, OutlineDay, PhotoFrom, ReviewInput, ReviewPhoto, Standing};
 use crate::when::LocalTime;
 
 /// A recording so near to the photos of a day is one of that day.
@@ -92,8 +89,6 @@ struct Recording<'a> {
     start: LocalTime,
     end: LocalTime,
     line: &'a [LinePoint],
-    /// `None`: it is a flight.
-    tour: Option<&'a ReviewTour>,
 }
 
 impl<'a> Recordings<'a> {
@@ -110,7 +105,6 @@ impl<'a> Recordings<'a> {
             start: tour.start,
             end: tour.end,
             line: &tour.line,
-            tour: Some(tour),
         });
         let flights = input.flights.iter();
         let flights = flights.filter(|flight| !is_left_out(flight.values.id));
@@ -119,7 +113,6 @@ impl<'a> Recordings<'a> {
             start: flight.start,
             end: flight.end,
             line: &flight.line,
-            tour: None,
         });
         Recordings {
             all: tours.chain(flights).collect(),
@@ -130,20 +123,17 @@ impl<'a> Recordings<'a> {
 
     /// Whether one of that day came near one of these places. If nobody knows where the
     /// photos were taken, one that began or ended away from home is enough; one that
-    /// nobody knows the place of always is. But if it is not known how near they were, only
-    /// one that counts for that day is: else the day would be in no number at all.
+    /// nobody knows the place of always is. It need not be one that counts: a day
+    /// that is in no number is better than a recorded one told as without a recording.
     fn cover(&self, date: Date, photos: &[[f64; 2]]) -> bool {
         let mut that_day = self.all.iter().filter(|recording| recording.is_on(date));
         that_day.any(|recording| {
             let places = recording.places(date, &self.photos);
             let (Some(first), Some(last)) = (places.first(), places.last()) else {
-                return recording.counts_on(date);
+                return true;
             };
             match photos.is_empty() {
-                true => {
-                    let is_away = is_away(self.home, *first) || is_away(self.home, *last);
-                    is_away && recording.counts_on(date)
-                }
+                true => is_away(self.home, *first) || is_away(self.home, *last),
                 false => photos.iter().any(|photo| {
                     let mut near = places.iter().filter(|at| near(*photo, **at));
                     // A round from the front door is nothing of a day away.
@@ -159,14 +149,6 @@ impl Recording<'_> {
     /// By the calendar, also if it is one day in the book.
     fn is_on(&self, date: Date) -> bool {
         (self.start.date()..=self.end.date()).contains(&date)
-    }
-
-    /// Whether that is one of the days with a recording on the page of numbers.
-    fn counts_on(&self, date: Date) -> bool {
-        match self.tour {
-            Some(tour) => counts(tour) && days_of(tour).contains(&date),
-            None => self.start.date() == date,
-        }
     }
 
     /// Where it was on that day; without a line as far as its photos tell.
