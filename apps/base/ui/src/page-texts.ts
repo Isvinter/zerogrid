@@ -63,6 +63,12 @@ export class PageTexts<M extends Paged, K extends string> {
     this.drafts.follow(pageAfter, this.reading(made));
   }
 
+  /** Stores a text as if it was typed in its field. */
+  put(key: K, text: string): void {
+    this.typed++;
+    this.drafts.put(key, text);
+  }
+
   focus(key: K): void {
     const input = this.inputs.get(key)!;
     input.focus({ preventScroll: true });

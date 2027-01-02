@@ -22,6 +22,8 @@ export interface Page {
   /** Another one whenever the page looks different. */
   key: string;
   fields: readonly PageField[];
+  /** It has no field, but takes a photo all the same, as its field 0. */
+  takes_photo?: boolean;
 }
 
 /** The pages in the order they are turned; the first one is the cover. */
@@ -90,6 +92,11 @@ export interface PageKind<M extends Paged, E, K extends string> {
   words: {
     /** What the buttons are for. */
     edit: MessageKey;
+    /** The button for another photo, and for one in an empty field. */
+    other: MessageKey;
+    choose: MessageKey;
+    /** The button to move the part of a photo that is shown, and how that is done. */
+    crop: MessageKey;
     cropHint: MessageKey;
     /** That two photos change places. */
     swap: MessageKey;
@@ -124,8 +131,10 @@ export interface Offer {
 export interface PageTools<M> {
   /** In the order they stand there. */
   readonly parts: readonly HTMLElement[];
+  /** Stands beside "Rückgängig". */
+  readonly beside?: HTMLElement;
   /** `photo`: a place for a photo is chosen, and all of this makes room for its buttons. */
-  render(made: M, at: number, photo: boolean): void;
+  render(work: PageWork<M>, at: number, photo: boolean): void;
 }
 
 /**
@@ -136,6 +145,19 @@ export interface PageTools<M> {
  */
 export type ChangePage<M, E> = (edit: (now: M, at: number) => E | null) => Promise<number | null>;
 
+/** What those tools can do with the page in sight. */
+export interface PageActs<M, E, K extends string> {
+  change: ChangePage<M, E>;
+  /** Puts a text in its field and stores it, as if it was typed there. */
+  write(key: K, text: string): void;
+  /** Chooses the only photo of the page, or the place for it, and shows the photos to choose from. */
+  pick(): void;
+  /** Leafs to a page. */
+  goTo(at: number): void;
+  /** Says what came of something. */
+  tell(text: string): void;
+}
+
 /** What a calendar or a review hands in. `O`: what the core answers, the rest as in `PageKind`. */
 export interface PageOwn<O, M extends Paged, E, K extends string> {
   /** What the ids of the elements begin with. */
@@ -144,7 +166,7 @@ export interface PageOwn<O, M extends Paged, E, K extends string> {
   /** The fields for its texts, in the order in which they are stored. */
   fields: readonly TextField<K>[];
   /** `boxes`: the fields with their labels, for their place among the tools. Each is hidden by itself where it has nothing to do. */
-  tools(boxes: Readonly<Record<K, HTMLElement>>, change: ChangePage<M, E>): PageTools<M>;
+  tools(boxes: Readonly<Record<K, HTMLElement>>, acts: PageActs<M, E, K>): PageTools<M>;
   edit(id: string, edit: E): Promise<O>;
   undo(id: string): Promise<O>;
   /** The photos to choose from for a page. */

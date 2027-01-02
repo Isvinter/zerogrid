@@ -37,6 +37,8 @@ export class PageDrafts<K extends string> {
   private read: Read<K> = () => null;
   /** Is over when no text is on its way any more. */
   private storing: Promise<unknown> = Promise.resolve();
+  /** Something was stored since a text could not be: it may be possible again. */
+  private works = false;
   private readonly keys: readonly K[];
   private readonly host: DraftsHost<K>;
 
@@ -54,7 +56,7 @@ export class PageDrafts<K extends string> {
     if (other) this.host.letGo();
     this.at = at;
     this.read = read;
-    if (other) this.commit("page");
+    if (other) this.commit(this.works ? "all" : "page");
     else this.fill();
   }
 
@@ -77,10 +79,17 @@ export class PageDrafts<K extends string> {
     this.tidy();
   }
 
+  /** The field gets this, which is stored: in place of what was typed there, also of what could not be stored. */
+  put(key: K, text: string): void {
+    this.type(key, text);
+    this.commit();
+  }
+
   /**
    * Stores what was typed. What could not be stored before is not sent each time, as
    * every fault is told and an undo would be meant for it: only with `again`, then
-   * that of the page in sight or all of it.
+   * that of the page in sight or all of it. So does another page coming into sight, with
+   * all of it once anything else could be stored.
    */
   commit(again: "page" | "all" | null = null): void {
     for (const draft of this.drafts) if (again === "all" || (again === "page" && draft.at === this.at)) draft.failed = false;
@@ -101,6 +110,7 @@ export class PageDrafts<K extends string> {
 
   /** The pages are others after a change, and this is the work then. `pageAfter` `null`: the page is gone, and its texts with it. */
   follow(pageAfter: (at: number) => number | null, read: Read<K>): void {
+    this.works = true;
     this.read = read;
     this.at = this.at === null ? null : pageAfter(this.at);
     this.drafts = this.drafts.flatMap((draft) => {
@@ -146,6 +156,7 @@ export class PageDrafts<K extends string> {
     // If it could not be stored the field keeps it, see `commit`.
     if (!changed || isNewer) draft.stored = this.read(draft.at, draft.key) ?? draft.text;
     draft.failed = !changed && !isNewer;
+    if (!changed) this.works = false;
     this.tidy();
     this.fill();
   }

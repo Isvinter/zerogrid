@@ -68,8 +68,6 @@ export class CalendarView extends WorkView<CalendarEntry, RunningCalendar, OpenC
   private readonly edits: PageEdits<OpenCalendar>;
   private readonly editor: CalendarEditor;
   private readonly copyDialog: CopyDialog;
-  /** Counts the accounts. */
-  private accounts = 0;
   /** What was said of a change to who had left its calendar. */
   private elsewhere = "";
 
@@ -137,7 +135,16 @@ export class CalendarView extends WorkView<CalendarEntry, RunningCalendar, OpenC
       mayTurn: () => this.editor.mayTurn(),
       closed: () => this.editor.close(),
     });
-    this.copyDialog = new CopyDialog({ copy: (id, title) => this.copy(id, title), describeError: (e) => host.describeError(e) });
+    this.copyDialog = new CopyDialog("calendar", {
+      copy: async (id, title) => {
+        await this.edits.settled(id);
+        const { entry } = await calendars.copy(id, title);
+        return { id: entry.id, title: this.titleOf(entry) };
+      },
+      open: (id) => this.open(id),
+      tell: (text, isError) => this.editor.tell(text, isError),
+      describeError: (e) => host.describeError(e),
+    });
     this.pdf = new CalendarPdf({
       work: () => (this.hasPages() ? (this.shown?.entry ?? null) : null),
       unstored: (id) => this.editor.unstored(id),
@@ -245,23 +252,6 @@ export class CalendarView extends WorkView<CalendarEntry, RunningCalendar, OpenC
     this.copyDialog.open(id, this.shown?.entry.title ?? "");
   }
 
-  private async copy(id: string, title: string): Promise<void> {
-    const { accounts } = this;
-    await this.edits.settled(id);
-    const copy = await calendars.copy(id, title);
-    if (accounts !== this.accounts) return;
-    const named = this.titleOf(copy.entry);
-    try {
-      await this.open(copy.entry.id);
-    } catch (e) {
-      // It is made all the same: told as an error of copying, it would be made once more.
-      this.describe(e);
-      if (accounts === this.accounts) this.editor.tell(t("calendars.copy.unopened", { title: named }), true);
-      return;
-    }
-    if (accounts === this.accounts) this.editor.tell(t("calendars.copy.done", { title: named }));
-  }
-
   // --- what is said of the changes ----------------------------------------------------
 
   private notChanged(e: unknown, { entry }: OpenCalendar, reopened: boolean): void {
@@ -297,7 +287,6 @@ export class CalendarView extends WorkView<CalendarEntry, RunningCalendar, OpenC
     this.edits.forget(id);
     if (id === undefined || this.shown?.entry.id === id) this.editor.forget();
     if (id !== undefined) return;
-    this.accounts++;
     this.pages.forget();
     this.panel.reset();
   }

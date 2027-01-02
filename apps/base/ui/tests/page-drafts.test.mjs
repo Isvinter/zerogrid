@@ -160,6 +160,23 @@ test("a text that could not be stored is not sent with every turn, only when its
   assert.equal(await drafts.unstored(), null);
 });
 
+test("a text that could not be stored goes with the next turn once a change was stored, wherever its page is", async () => {
+  const pages = [{ title: "Im Mai" }, { title: "Im Juni" }, { title: "Im Juli" }];
+  const { type, turn, answer, sent, become } = rig(...pages);
+  type("title", "Am Meer");
+  turn(1);
+  await answer(false);
+  // It works again, but the change itself is no reason to send it: it may be one that is taken back.
+  become(pages, [0, 1, 2]);
+  assert.deepEqual(sent(), []);
+  turn(2);
+  assert.deepEqual(sent(), [[0, "title", "Am Meer"]]);
+  await answer(false);
+  // And not once more, as long as nothing else was stored.
+  turn(1);
+  assert.deepEqual(sent(), []);
+});
+
 test("before a PDF and when Base is closed every text is tried once more, wherever it is", async () => {
   const { drafts, type, turn, answer, sent } = rig({ title: "Im Mai" }, { title: "Im Juni" });
   type("title", "Am Meer");
@@ -184,6 +201,24 @@ test("a text that could not be stored and is typed back is none any more", async
   type("title", "Im Mai");
   drafts.commit("all");
   assert.deepEqual([sent(), await drafts.unstored()], [[], null]);
+});
+
+test("a text that is put in a field is stored like one that was typed", async () => {
+  const { drafts, fields, type, answer, sent } = rig({ title: "Im Mai", text: "Alt." });
+  // What could not be stored there before is not wanted any more.
+  type("text", "Getippt.");
+  drafts.commit();
+  await answer(false);
+  drafts.put("text", "Vorschlag.");
+  assert.deepEqual([fields.text, sent()], ["Vorschlag.", [[0, "text", "Vorschlag."]]]);
+  await answer();
+  assert.deepEqual([fields.text, await drafts.unstored()], ["Vorschlag.", null]);
+  // Back to what the page says: nothing is to be stored.
+  type("text", "Getippt.");
+  drafts.commit();
+  await answer(false);
+  drafts.put("text", "Vorschlag.");
+  assert.deepEqual([fields.text, sent(), await drafts.unstored()], ["Vorschlag.", [], null]);
 });
 
 test("what is typed while an older text is on its way stays", async () => {

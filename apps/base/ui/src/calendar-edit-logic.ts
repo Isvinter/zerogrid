@@ -98,17 +98,20 @@ export const calendarKind: PageKind<MadeCalendar, CalendarEdit, TitleField> = {
   },
   words: {
     edit: "calendars.edit",
+    other: "calendars.photo.other",
+    choose: "calendars.photo.choose",
+    crop: "calendars.photo.crop",
     cropHint: "calendars.photo.crop.hint",
     swap: "calendars.photo.swap",
     many: "calendars.changed.many",
   },
 };
 
-/** The title a copy is offered: "2027 Kopie", then "2027 Kopie 2". `most`: as many characters it can have. */
-export function copyTitle(title: string, most: number): string {
+/** The title a copy is offered: "2027 Kopie", then "2027 Kopie 2". `most`: as many characters it can have; `of`: what one without a title is called. */
+export function copyTitle(title: string, most: number, of = say("calendars.copy.of")): string {
   const word = say("calendars.copy.word");
   const [, first, n] = new RegExp(`^(.*) ${word}(?: (\\d+))?$`, "su").exec(title) ?? [];
   const end = first === undefined ? ` ${word}` : ` ${word} ${Number(n ?? 1) + 1}`;
-  const begin = [...(first ?? (title || say("calendars.copy.of")))];
+  const begin = [...(first ?? (title || of))];
   return begin.slice(0, most - end.length).join("").trimEnd() + end;
 }

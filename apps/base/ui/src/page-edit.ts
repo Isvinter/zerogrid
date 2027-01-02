@@ -32,6 +32,8 @@ export class PageEditor<O extends Opened<M>, M extends Paged, E, K extends strin
   private readonly buttons: PageButtons<M>;
   /** What came of the last change, near the buttons: below the photos nobody would see it. */
   private readonly said = make("p");
+  /** The button beside the page that chose the photo, and gets the focus back. */
+  private picker: HTMLElement | null = null;
 
   constructor(host: PageEditHost<O>, own: PageOwn<O, M, E, K>) {
     super(host, own, { isThere, takeAlong, undoneText, whatChanged });
@@ -66,7 +68,16 @@ export class PageEditor<O extends Opened<M>, M extends Paged, E, K extends strin
         if (this.chosen !== null && this.texts.has(this.chosen.key)) this.take(null);
       },
     });
-    this.tools = own.tools(this.texts.boxes, (edit) => this.change(edit));
+    this.tools = own.tools(this.texts.boxes, {
+      change: (edit) => this.change(edit),
+      write: (key, text) => {
+        this.went();
+        this.texts.put(key, text);
+      },
+      pick: () => this.pick(),
+      goTo: (at) => host.goTo(at),
+      tell: (text) => this.tell(text),
+    });
     this.buttons = new PageButtons(one, kind, {
       undo: () => void this.undo(),
       other: () => this.togglePhotos(),
@@ -81,7 +92,7 @@ export class PageEditor<O extends Opened<M>, M extends Paged, E, K extends strin
       },
       automatic: () => this.cropAutomatic(),
       leaveOut: () => this.leaveOut(),
-    });
+    }, this.tools.beside);
     this.said.id = `${one}-said`;
     this.said.setAttribute("role", "status");
     const { el } = host;
@@ -182,6 +193,19 @@ export class PageEditor<O extends Opened<M>, M extends Paged, E, K extends strin
     if (key !== null && byKey && !this.spots.isMoving()) this.buttons.focusPhoto();
   }
 
+  /** Chooses the only photo of the page, or the place for it, and shows what it can be exchanged for. */
+  private pick(): void {
+    if (this.work === null || !this.open) return;
+    const only = placesOn(this.kind, this.work.made, this.at).find(({ key }) => !this.texts.has(key));
+    if (only === undefined) return;
+    const pressed = document.activeElement;
+    // Not as a click on the page does it: its picture may still be on its way.
+    this.take(only.key);
+    this.picker = pressed instanceof HTMLElement ? pressed : null;
+    this.togglePhotos();
+    this.buttons.focusPhoto();
+  }
+
   private take(key: string | null): void {
     if (this.work === null || !this.open) return;
     this.leave();
@@ -200,7 +224,7 @@ export class PageEditor<O extends Opened<M>, M extends Paged, E, K extends strin
     if (other) this.commit();
     this.finish();
     this.closePhotos();
-    this.chosen = null;
+    this.chosen = this.picker = null;
     if (other) this.spots.clear();
   }
 
@@ -217,8 +241,10 @@ export class PageEditor<O extends Opened<M>, M extends Paged, E, K extends strin
       return;
     }
     const key = this.chosen?.key;
+    const { picker } = this;
     this.choose(null);
-    if (key !== undefined) this.spots.focus(key);
+    if (picker !== null && picker.getClientRects().length > 0) picker.focus({ preventScroll: true });
+    else if (key !== undefined) this.spots.focus(key);
   }
 
   private togglePhotos(): void {
@@ -302,7 +328,7 @@ export class PageEditor<O extends Opened<M>, M extends Paged, E, K extends strin
     const field = place === undefined || this.texts.has(place.key) ? null : place;
     this.host.chosen(field?.name ?? null);
     this.texts.render(field !== null);
-    this.tools.render(made, at, field !== null);
+    this.tools.render(work, at, field !== null);
     if (field !== null && this.photos.isOpen) this.showPhotos(false);
     this.buttons.render({ made, at, field: field?.key ?? null, undo: this.canUndo(), photosOpen: this.photos.isOpen, spots });
     if (focused instanceof HTMLElement && this.host.el.contains(focused) && focused.closest("[hidden]") !== null) {

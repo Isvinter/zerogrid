@@ -4,7 +4,7 @@ import { countTo, MOST_PHOTOS, pageName, sheetActions } from "./calendar-edit-lo
 import { button, make } from "./gear-form";
 import { t } from "./i18n";
 import { CountButtons } from "./page-buttons";
-import type { ChangePage, PageTools } from "./page-kind";
+import type { ChangePage, PageTools, PageWork } from "./page-kind";
 
 export class CalendarButtons implements PageTools<MadeCalendar> {
   private readonly hint = make("p", "gear-note");
@@ -30,7 +30,7 @@ export class CalendarButtons implements PageTools<MadeCalendar> {
   }
 
   /** Everything is changed in place: a button replaced between press and release would lose its click. */
-  render(made: MadeCalendar, at: number, photo: boolean): void {
+  render({ made }: PageWork<MadeCalendar>, at: number, photo: boolean): void {
     const can = sheetActions({ made }, at);
     this.titles.hidden = photo || at !== 0;
     this.hint.hidden = this.sheet.hidden = photo;

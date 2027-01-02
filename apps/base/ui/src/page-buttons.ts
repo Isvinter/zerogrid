@@ -44,10 +44,12 @@ export class PageButtons<M extends Paged> {
   /** In the order they stand beside the page. */
   readonly parts: readonly HTMLElement[];
 
+  /** `beside`: stands before "Rückgängig". */
   constructor(
     one: One,
     private readonly kind: Pick<PageKind<M, unknown, string>, "canLeaveOut" | "words">,
     host: PageButtonsHost,
+    beside?: HTMLElement,
   ) {
     this.other = button(`${one}-photo-other`, "");
     this.crop = button(`${one}-crop`, "");
@@ -65,8 +67,8 @@ export class PageButtons<M extends Paged> {
     ];
     for (const [it, run] of pressed) it.addEventListener("click", run);
     this.photo.append(this.other, this.crop, this.reset, this.automatic, this.out);
-    const undo = make("div", "gear-actions");
-    undo.append(this.undo);
+    const undo = make("div", "gear-actions page-undo");
+    undo.append(...(beside ? [beside] : []), this.undo);
     this.parts = [this.photo, this.cropNote, undo];
   }
 
@@ -84,9 +86,9 @@ export class PageButtons<M extends Paged> {
     if (can === null || field === null) return;
     const one = made.pages[at]!.fields.find(({ photo }) => field === `photo:${photo}`);
     const moved = spots.moved();
-    say(this.other, t(can.other === "choose" ? "calendars.photo.choose" : "calendars.photo.other"));
+    say(this.other, t(this.kind.words[can.other]));
     this.other.setAttribute("aria-expanded", String(photosOpen));
-    say(this.crop, t(moving ? "calendars.photo.crop.done" : "calendars.photo.crop"));
+    say(this.crop, t(moving ? "calendars.photo.crop.done" : this.kind.words.crop));
     this.crop.setAttribute("aria-pressed", String(moving));
     // A photo that is seen in full there cannot be moved.
     this.crop.hidden = !can.crop || !one?.shown || !canMove(one.shown, { width: one.w, height: one.h });

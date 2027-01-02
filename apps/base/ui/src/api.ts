@@ -2378,6 +2378,18 @@ export interface OpenReview {
   made: MadeReview | null;
 }
 
+/** Another text for a chapter. */
+export interface Rewritten {
+  /** `null`: none was good enough, or there is nothing to write from. */
+  text: string | null;
+  /** The maps could not be read: nobody knows whether it names a place near home. */
+  near_home_unchecked: boolean;
+}
+
+/** A core that answers only the text knows nothing of the rest. */
+const rewritten = (answer: Rewritten | string | null): Rewritten =>
+  answer !== null && typeof answer === "object" ? answer : { text: answer, near_home_unchecked: false };
+
 /** Reviews of a year of the open account, or of nobody. Codes: `reviews/commands.rs`. */
 export const reviews = {
   overview: () => invoke<{ reviews: ReviewEntry[]; running: RunningReview | null }>("reviews_overview"),
@@ -2411,7 +2423,8 @@ export const reviews = {
   /** For a page with a photo, or one that takes one. */
   candidates: (id: string, page: ReviewPageName) => invoke<ReviewCandidates>("review_candidates", { id, page }),
   /** Another text for a chapter, from 0, which takes a minute or so. Only proposed: `change` takes it over. `wish`: what the user wants of it. */
-  rewrite: (id: string, chapter: number, wish: string | null) => invoke<RewrittenText>("review_rewrite", { id, chapter, wish }),
+  rewrite: async (id: string, chapter: number, wish: string | null) =>
+    rewritten(await invoke<Rewritten | string | null>("review_rewrite", { id, chapter, wish })),
   /** Ends that; `rewrite` then fails with `review_rewrite_stopped`, once the model is done with its sentence. */
   stopRewriting: () => invoke<void>("review_rewrite_stop"),
   /** `print`: with bleed, photos in full and empty pages at the end, for a printer. */

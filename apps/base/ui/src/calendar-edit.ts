@@ -19,7 +19,7 @@ export class CalendarEditor extends PageEditor<OpenCalendar, MadeCalendar, Calen
         { key: "title", label: t("calendars.new.title"), most: MOST_TEXT },
         { key: "below", label: t("calendars.new.below"), most: MOST_TEXT },
       ],
-      tools: (boxes, change) => new CalendarButtons([boxes.title, boxes.below], change),
+      tools: (boxes, { change }) => new CalendarButtons([boxes.title, boxes.below], change),
       // Not the functions themselves: the self-test puts others in their place.
       edit: (id, edit) => calendars.edit(id, edit),
       undo: (id) => calendars.undo(id),

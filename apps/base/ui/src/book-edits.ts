@@ -217,46 +217,76 @@ const draftKey = (book: string, place: string) => `${book} ${place}`;
 
 /** What became of a text to be written anew. */
 export type Rewrite =
-  | { state: "writes" }
+  /** `stopping`: the model was told to stop, and is still at work. */
+  | { state: "writes"; stopping?: true }
+  | { state: "stopped" }
   | { state: "proposal"; text: string }
   /** The model had nothing good enough. */
   | { state: "nothing" }
   | { state: "failed"; error: unknown };
 
-interface Written {
-  which: BookText;
+interface Written<W> {
+  which: W;
   rewrite: Rewrite;
   /** That nothing came of it is known. */
   known?: boolean;
 }
 
-/** The texts the model writes anew, one at a time. Each waits at its place until its book is left. */
-export class Rewrites {
-  private book: string | null = null;
-  private places = new Map<string, Written>();
-  /** The model writes, maybe for a book that was left: it cannot be stopped. */
-  private writing = false;
-  private readonly write: (book: string, which: BookText, wish: string | null) => Promise<string | null>;
-  private readonly changed: () => void;
+/** `null`: none was good enough. */
+type Write<W> = (book: string, which: W, wish: string | null) => Promise<string | null>;
 
-  constructor(write: (book: string, which: BookText, wish: string | null) => Promise<string | null>, changed: () => void) {
+/**
+ * The texts of a book or a review the model writes anew, one at a time. Each waits at its
+ * place until its book is left. `W`: how the core names a text.
+ */
+export class Rewrites<W = BookText> {
+  private book: string | null = null;
+  private places = new Map<string, Written<W>>();
+  /** The model writes, maybe for a book that was left. */
+  private writing = false;
+  private readonly write: Write<W>;
+  private readonly changed: () => void;
+  private readonly halt: (() => Promise<void>) | null;
+
+  /** `halt` tells the model to stop, where it can be: `write` ends then, but not at once. */
+  constructor(write: Write<W>, changed: () => void, halt: (() => Promise<void>) | null = null) {
     this.write = write;
     this.changed = changed;
+    this.halt = halt;
   }
 
   /** `book` is open; what waits for another one is dropped. */
   open(book: string | null): void {
     if (book === this.book) return;
+    const writes = [...this.places.values()].some(({ rewrite }) => rewrite.state === "writes" && !rewrite.stopping);
     this.book = book;
     this.places = new Map();
+    // Nobody waits for it any more. If it writes on all the same, it ends by itself.
+    if (writes) this.halt?.().catch(() => undefined);
+  }
+
+  /** Ends the writing for a place. The model is busy until it has done so; rejects if it cannot be told. */
+  async stop(place: string): Promise<void> {
+    const written = this.places.get(place);
+    if (this.halt === null || written?.rewrite.state !== "writes" || written.rewrite.stopping) return;
+    written.rewrite = { state: "writes", stopping: true };
+    this.changed();
+    try {
+      await this.halt();
+    } catch (e) {
+      if (written.rewrite.state === "writes") written.rewrite = { state: "writes" };
+      this.changed();
+      throw e;
+    }
   }
 
   /** `wish`: what the user wants of the text. */
-  ask(place: string, which: BookText, wish: string | null): void {
+  ask(place: string, which: W, wish: string | null): void {
     const { book, places } = this;
     if (book === null || this.writing) return;
     this.writing = true;
-    places.set(place, { which, rewrite: { state: "writes" } });
+    const written: Written<W> = { which, rewrite: { state: "writes" } };
+    places.set(place, written);
     this.write(book, which, wish)
       .then(
         (text): Rewrite => (text === null ? { state: "nothing" } : { state: "proposal", text }),
@@ -264,7 +294,9 @@ export class Rewrites {
       )
       .then((rewrite) => {
         this.writing = false;
-        places.set(place, { which, rewrite });
+        // A text that comes all the same is not wanted, and who stopped it knows.
+        const stopped = written.rewrite.state === "writes" && written.rewrite.stopping === true;
+        places.set(place, stopped ? { which, rewrite: { state: "stopped" }, known: true } : { which, rewrite });
         this.changed();
       });
     this.changed();
@@ -279,7 +311,7 @@ export class Rewrites {
   }
 
   /** The texts to be looked at, but for that at the place `chosen`; `ready`: there is a proposal. */
-  waiting(chosen: string | null): { which: BookText; ready: boolean }[] {
+  waiting(chosen: string | null): { which: W; ready: boolean }[] {
     return [...this.places]
       .filter(([place, { rewrite, known }]) => place !== chosen && rewrite.state !== "writes" && !known)
       .map(([, { which, rewrite }]) => ({ which, ready: rewrite.state === "proposal" }));

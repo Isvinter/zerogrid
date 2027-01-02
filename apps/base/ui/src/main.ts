@@ -37,7 +37,7 @@ import { LibraryView } from "./library-view";
 import { AirspacePanel, AirspacePopup } from "./airspace";
 import { runDiagnostics } from "./diagnostics";
 import { parentOf, Shell, START_VIEW } from "./shell";
-import { NotesTab, type FlushResult } from "./notes";
+import { NotesTab, worst, type FlushResult } from "./notes";
 import { AllPhotoLabels, TourPhotoLabels } from "./photo-labels";
 import { LabelRun } from "./photo-run";
 import { MODEL_PROBLEMS } from "./photo-search-logic";
@@ -327,6 +327,16 @@ const PLAIN_ERRORS = new Set<string>([
   "review_damaged",
   "review_newer",
   "review_pages",
+  "review_not_in_book",
+  "review_changed",
+  "review_no_other",
+  "review_crop",
+  "review_no_proposal",
+  "review_photo",
+  "review_photo_gone",
+  "review_no_text",
+  "review_rewrite_stopped",
+  "review_no_prover",
   "account_changed",
   "days_damaged",
   "days_newer",
@@ -414,6 +424,16 @@ const errorKeys: Partial<Record<MessageKey, true>> = {
   "error.review_damaged": true,
   "error.review_newer": true,
   "error.review_pages": true,
+  "error.review_not_in_book": true,
+  "error.review_changed": true,
+  "error.review_no_other": true,
+  "error.review_crop": true,
+  "error.review_no_proposal": true,
+  "error.review_photo": true,
+  "error.review_photo_gone": true,
+  "error.review_no_text": true,
+  "error.review_rewrite_stopped": true,
+  "error.review_no_prover": true,
   "error.account_changed": true,
   "error.days_damaged": true,
   "error.days_newer": true,
@@ -1378,14 +1398,9 @@ const NOTE_SAVE_WAIT_MS = CLOSE_WAIT_MS;
 /** `newEdits()` when the window stayed open because of a failed save. */
 let warnedAt: number | null = null;
 
-/** All edits of notes, flights, names, texts of books, titles of calendars and words in the lists of reviews. */
+/** All edits of notes, flights, names, texts of books and reviews, titles of calendars and words in the lists of reviews. */
 const newEdits = () =>
   notes.newEdits() + flightLog.newEdits() + tours.newEdits() + booksView.newEdits() + calendarView.newEdits() + reviewView.newEdits();
-
-/** What failed counts most: it will not save itself. */
-function worst(results: FlushResult[]): FlushResult {
-  return (["failed", "timeout"] as const).find((result) => results.includes(result)) ?? "saved";
-}
 
 /** Like `NotesTab.flush`, for the names. */
 function flushNames(timeoutMs: number): Promise<FlushResult> {

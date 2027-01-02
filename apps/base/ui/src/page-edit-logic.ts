@@ -39,6 +39,11 @@ export interface Place extends Area {
 
 const keyOf = (photo: string | null, field: number): string => (photo === null ? `empty:${field}` : `photo:${photo}`);
 
+/** What a page without a field has that takes a photo all the same: nothing to be seen there. */
+const UNSEEN: readonly PageField[] = [{ x: 0, y: 0, w: 0, h: 0, photo: null, shown: null }];
+const isUnseen = ({ fields, takes_photo }: Page): boolean => fields.length === 0 && takes_photo === true;
+const fieldsOf = (page: Page | undefined): readonly PageField[] => (page === undefined ? [] : isUnseen(page) ? UNSEEN : page.fields);
+
 /** The fields as one reads them: in rows, each from the left. */
 function inOrder(fields: readonly PageField[]): { field: PageField; at: number }[] {
   const rows: { field: PageField; at: number }[][] = [];
@@ -57,8 +62,9 @@ type Texts<M extends Paged> = Pick<PageKind<M, unknown, string>, "texts">;
 export function placesOn<M extends Paged>(kind: Texts<M>, made: M, at: number): Place[] {
   const page = made.pages[at];
   if (page === undefined) return [];
-  const all = page.fields.length;
-  const places = inOrder(page.fields).map(({ field: { x, y, w, h, photo }, at: field }, i): Place => {
+  const fields = fieldsOf(page);
+  const all = fields.length;
+  const places = inOrder(fields).map(({ field: { x, y, w, h, photo }, at: field }, i): Place => {
     const place = { key: keyOf(photo, field), x, y, w, h, photo };
     const counted = { n: i + 1, all };
     if (photo === null) {
@@ -76,18 +82,19 @@ export function placesOn<M extends Paged>(kind: Texts<M>, made: M, at: number): 
 
 /** The places of a page as buttons over its picture. */
 export function spotsOn<M extends Paged>(kind: Texts<M>, { entry, made }: PageWork<M>, at: number): PageSpots {
-  const fields = made.pages[at]?.fields ?? [];
+  const page = made.pages[at];
+  const fields = page?.fields ?? [];
   return {
     of: made,
     id: entry.id,
     page: made.size,
-    spots: placesOn(kind, made, at),
+    spots: placesOn(kind, made, at).filter(({ key }) => page === undefined || !isUnseen(page) || !key.startsWith("empty:")),
     photos: Object.fromEntries(fields.flatMap(({ photo, shown }) => (photo !== null && shown !== null ? [[photo, shown]] : []))),
   };
 }
 
 /** The field a key stands for now; -1: none. */
-const fieldAt = (page: Page | undefined, key: string): number => page?.fields.findIndex(({ photo }, field) => keyOf(photo, field) === key) ?? -1;
+const fieldAt = (page: Page | undefined, key: string): number => fieldsOf(page).findIndex(({ photo }, field) => keyOf(photo, field) === key);
 
 /** Whether a place can be chosen on a page. */
 export const isThere = <M extends Paged>(kind: Texts<M>, made: M, at: number, key: string): boolean =>
@@ -117,7 +124,7 @@ export function followed<M extends Paged>(
 ): { at: number; key: string } | null {
   const at = was === null ? null : kind.pageAfter(before, after, was);
   if (was === null || at === null || key === null) return null;
-  const photos = (made: M, on: number) => made.pages[on]?.fields.flatMap(({ photo }) => photo ?? []) ?? [];
+  const photos = (made: M, on: number) => fieldsOf(made.pages[on]).flatMap(({ photo }) => photo ?? []);
   const now = photos(after, at);
   if (wanted !== undefined && now.includes(wanted)) return { at, key: keyOf(wanted, 0) };
   if (isThere(kind, after, at, key)) return { at, key };
@@ -126,9 +133,9 @@ export function followed<M extends Paged>(
   const had = photos(before, was);
   const came = now.filter((photo) => !had.includes(photo));
   if (came.length === 1) return { at, key: keyOf(came[0]!, 0) };
-  const fields = after.pages[at]?.fields;
+  const fields = fieldsOf(after.pages[at]);
   // Empty again: a photo was put there, and that was taken back.
-  return fields?.length === before.pages[was]!.fields.length && fields[field]!.photo === null ? { at, key: keyOf(null, field) } : null;
+  return fields.length === fieldsOf(before.pages[was]).length && fields[field]!.photo === null ? { at, key: keyOf(null, field) } : null;
 }
 
 /**
@@ -162,15 +169,15 @@ export function photoActions<M extends Paged>(
   key: string,
 ): { other: "other" | "choose"; crop: boolean; automatic: boolean; out: boolean } | null {
   const page = made.pages[at];
-  const field = page?.fields[fieldAt(page, key)];
-  if (page === undefined || field === undefined) return null;
+  const field = fieldsOf(page)[fieldAt(page, key)];
+  if (field === undefined) return null;
   const empty = field.photo === null;
   return {
     other: empty ? "choose" : "other",
     crop: !empty,
     automatic: field.shown?.crop_edited === true,
     // The last field of a page stays, but empty.
-    out: kind.canLeaveOut(made, at) && !(empty && page.fields.length === 1),
+    out: kind.canLeaveOut(made, at) && !(empty && fieldsOf(page).length === 1),
   };
 }
 
@@ -178,7 +185,7 @@ export function photoActions<M extends Paged>(
 function meant(outdated: string, { pages }: Paged, at: number, key: string): { field: number; seen: string | null } {
   const field = fieldAt(pages[at], key);
   if (field < 0) throw { code: outdated, message: "the place is not there any more" };
-  return { field, seen: pages[at]!.fields[field]!.photo };
+  return { field, seen: fieldsOf(pages[at])[field]!.photo };
 }
 
 /** Puts a photo in a chosen place; `null`: it is there. */

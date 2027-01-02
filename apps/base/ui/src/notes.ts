@@ -24,6 +24,10 @@ const TYPING_PAUSE_MS = 1000;
 
 export type FlushResult = "saved" | "failed" | "timeout";
 
+/** What failed counts most: it will not save itself. */
+export const worst = (results: readonly FlushResult[]): FlushResult =>
+  (["failed", "timeout"] as const).find((result) => results.includes(result)) ?? "saved";
+
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
 
 const isNote = (media: MediaDetail) => media.record.kind !== "photo";

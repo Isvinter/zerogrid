@@ -328,6 +328,30 @@ test("a text that cannot be stored keeps nothing else from being taken back", as
   assert.deepEqual([r.field(), r.titles()], ["Am Hafen", ["Am Hafen", "See"]]);
 });
 
+test("once something else was stored a text that failed goes with the next turn, never with taking back", async () => {
+  const r = await rig(page("1", "Am"), page("2", "See"), page("3", "Berg"));
+  r.enter();
+  r.keys(" Hafen");
+  r.goTo(1);
+  await tick();
+  await r.answer("book_photo_gone");
+  void r.editor.change(() => ({ write: 2, text: "Gipfel" }));
+  await tick();
+  await r.answer();
+  assert.equal(r.sent.length, 2);
+  // Taken back is the change, not the text.
+  void r.editor.undo();
+  await tick();
+  assert.deepEqual(r.sent.slice(2), ["undo"]);
+  await r.answer();
+  assert.deepEqual(r.titles(), ["Am", "See", "Berg"]);
+  r.goTo(2);
+  await tick();
+  assert.deepEqual(r.sent.slice(3), [{ write: 0, text: "Am Hafen" }]);
+  await r.answer();
+  assert.deepEqual([r.titles()[0], await r.drafts.unstored()], ["Am Hafen", null]);
+});
+
 test("pages that are others when the work is read again take along what is meant", async () => {
   const r = await rig(page("1", "a"), page("2", "b", "p"));
   r.goTo(1);
