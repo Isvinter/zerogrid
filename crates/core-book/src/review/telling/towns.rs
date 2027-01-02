@@ -55,16 +55,17 @@ impl<'a> Towns<'a> {
         let is_one =
             tours.iter().all(counts) && tours.windows(2).all(|two| goes_on(two[0], two[1]));
         let ends = tours.first().and_then(way).zip(tours.last().and_then(way));
+        let mut each = tours.iter().filter(|tour| counts(tour)).filter_map(way);
+        let far = each.find(|(_, from, to)| from.name != to.name);
         match ends.filter(|_| is_one) {
-            Some(((_, from, _), (_, _, to))) if from.name != to.name => {
-                return Towns::Way(from, to);
-            }
-            Some(_) => {}
+            // There and back.
+            Some(((_, from, _), (_, _, to))) if from.name == to.name => {}
+            // Else they were all round trips, and nobody knows what was between them.
+            Some(((_, from, _), (_, _, to))) if far.is_some() => return Towns::Way(from, to),
             // The way of one tour would be told as if it led over the pass of another.
-            None if tours.len() > 1 && has_high => return Towns::None,
-            None => {
-                let mut far = tours.iter().filter(|tour| counts(tour)).filter_map(way);
-                if let Some((_, from, to)) = far.find(|(_, from, to)| from.name != to.name) {
+            _ if tours.len() > 1 && has_high => return Towns::None,
+            _ => {
+                if let Some((_, from, to)) = far {
                     return Towns::Way(from, to);
                 }
             }

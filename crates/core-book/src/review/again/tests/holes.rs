@@ -191,7 +191,9 @@ fn a_part_of_the_old_text_without_the_wish_is_none() {
         soup,
         // What can not be in it, as it names a place near home.
         "In Heimdorf gab es Suppe",
-        "Kürzer bitte. Am Ende gab es in der Wirtschaft Suppe.",
+        // Here the user wants more of it.
+        "Die Suppe kam zu kurz",
+        "mehr von der Suppe",
     ] {
         assert_eq!(and_so_on(&of(wish), &[&holed], no_soup), None, "{wish}");
         // Nor if the writer itself leaves out what was refused.
@@ -225,6 +227,8 @@ fn a_part_of_the_old_text_is_one_if_less_was_wished_for() {
             "ohne den Gipfel",
             "Kürzer und ohne Heimdorf",
             "Erwähne Heimdorf nicht",
+            "Die Kehren waren mir egal, kürzer bitte",
+            "Kürzer bitte. Am Ende gab es Suppe.",
         ] {
             let of = Rewriting {
                 near_home: &near_home,

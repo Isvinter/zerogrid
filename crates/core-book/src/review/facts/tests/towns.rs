@@ -175,6 +175,37 @@ fn one_town_is_no_way() {
     assert_eq!(told(Standing::Counts, &two), bei);
 }
 
+/// One after the other, and maybe by car from the first to the second.
+#[test]
+fn two_round_trips_are_no_way() {
+    let of = |high: bool| {
+        let mut made = Made::new(ChapterKind::Group);
+        made.chapter.keywords = "Eis".into();
+        made.day(date(5, 1), BIKE);
+        let mut places = vec![
+            town("Musterstadt", km(AWAY)),
+            town("Beispielau", km(AWAY + 9.0)),
+        ];
+        places.extend(high.then(|| peak("Beispielkogel", km(AWAY + 9.0), None)));
+        made.places(places);
+        for (id, far, from) in [(1, AWAY, 500), (2, AWAY + 9.0, 700)] {
+            let there = km(far);
+            let tour = ReviewTour {
+                start: at(date(5, 1), from),
+                end: at(date(5, 1), from + 60),
+                ..tour(id, Activity::Bike, date(5, 1), [there; 2])
+            };
+            made.tour(Made::with_values(tour, 9e3, 90.0));
+            let photo = photo(100 + id, at(date(5, 1), from + 30), Some(there));
+            made.photos(on(id, vec![photo], &[far]));
+        }
+        days(&made)
+    };
+    assert_eq!(of(false), ["1. Mai: mit dem Rad; bei Musterstadt"]);
+    // The peak was not there.
+    assert_eq!(of(true), ["1. Mai: mit dem Rad; Gipfel Beispielkogel"]);
+}
+
 #[test]
 fn a_town_far_from_the_tour_is_not_told() {
     assert_eq!(told(Standing::Counts, &[(0, AWAY + 87.0)]), "");

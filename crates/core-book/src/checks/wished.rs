@@ -12,7 +12,7 @@ mod was;
 
 pub(super) use lists::folded;
 use lists::{
-    ABOUT_THE_TEXT, DEFINITE, LENGTHS, OF_ITS_LENGTH, OF_THE_TEXT, ORDERS, TO_ORDER, is,
+    ABOUT_THE_TEXT, DEFINITE, LENGTHS, OF_ITS_LENGTH, OF_THE_TEXT, ORDERS, SHORTER, TO_ORDER, is,
     leaves_out, starts,
 };
 
@@ -86,6 +86,19 @@ fn told_by(parts: &[String]) -> String {
 /// Whether a wish may be one for a shorter text.
 pub(crate) fn is_about_its_length(wish: &str) -> bool {
     has_start(wish, OF_ITS_LENGTH) || has_start(wish, LENGTHS) || has(wish, "weniger")
+}
+
+/// Whether what is left of a text without some of its sentences may be what a wish is for: one
+/// that is shorter, or without something. "Das Eis kam zu kurz" wants more of it.
+pub(crate) fn asks_for_less(wish: &str) -> bool {
+    let less = |clause: &String| {
+        let of_its_length = has_start(clause, SHORTER) || has_start(clause, LENGTHS);
+        let of_its_length = of_its_length || has(clause, "lang weniger");
+        leaves_out(clause) || of_its_length && !was::has_past_form(clause)
+    };
+    sentences(wish)
+        .iter()
+        .any(|sentence| clauses(sentence).iter().any(less))
 }
 
 /// Whether a sentence tells somebody what to write. In a text that is an order which came

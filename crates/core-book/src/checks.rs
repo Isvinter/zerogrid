@@ -20,7 +20,7 @@ mod wished;
 pub(crate) use another::{WITHOUT_WE, has_some, news_of, shared, speaks_of_us};
 pub(crate) use chapter::{ChapterRules, Left, count, holes, refers_back, split, without, worn};
 pub(crate) use unsaid::Unsaid;
-pub(crate) use wished::{Told, is_about_its_length};
+pub(crate) use wished::{Told, asks_for_less, is_about_its_length};
 
 // Also in the orders to the models.
 pub(crate) const CAPTION_WORDS: usize = 8;

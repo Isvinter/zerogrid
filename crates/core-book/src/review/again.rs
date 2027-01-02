@@ -11,7 +11,7 @@ use super::orders::{LACKS_THE_WISH, again_told, own_for_the_prover, wish_for_the
 use super::story::{Subject, write_all};
 use super::texts::unsaid_but;
 use super::{ChapterTexts, ChapterTold, ReviewWriters, TextRun};
-use crate::checks::{Told, count, has_some, news_of, same, shared, split};
+use crate::checks::{Told, asks_for_less, count, has_some, news_of, same, shared, split};
 use crate::work::{Halt, OnGone};
 use crate::write::{Wish, one_line, without_marks};
 
@@ -93,7 +93,6 @@ pub fn rewrite_chapter_in_steps(
         is_own: of.own,
         wish: Wish::of(of.wish),
         news: Vec::new(),
-        tells_of_home: false,
         held: Vec::new(),
         attempts: RefCell::default(),
     };
@@ -115,10 +114,10 @@ pub fn rewrite_chapter_in_steps(
     again.held = unsaid.typed_in(&typed);
     // What names such a place is not missed.
     let tells = Told::of(again.wish.said()).told;
-    let names_none = |line: &&str| unsaid.typed_in(line).is_empty();
-    let (others, of_home): (Vec<&str>, Vec<&str>) = tells.lines().partition(names_none);
-    again.tells_of_home = !of_home.is_empty();
-    again.news = news_of(&others.join("\n"), facts, &again.now);
+    let tells = tells
+        .lines()
+        .filter(|line| unsaid.typed_in(line).is_empty());
+    again.news = news_of(&tells.collect::<Vec<_>>().join("\n"), facts, &again.now);
     let subject = Subject {
         id: Uuid::nil(),
         title: of.title.to_owned(),
@@ -150,8 +149,6 @@ pub(super) struct Again {
     pub wish: Wish,
     /// Words that show that a text has what the wish tells, empty if it tells nothing.
     news: Vec<String>,
-    /// Whether the wish tells of something at a place near home.
-    tells_of_home: bool,
     /// The places that the user names and no text may.
     held: Vec<String>,
     attempts: RefCell<Vec<Attempt>>,
@@ -173,15 +170,12 @@ impl Again {
     }
 
     /// Why these sentences are no other text, if they are none: they are that of now, only
-    /// a part of it although nobody wished for that, a word or two, or the wish itself. Who
-    /// tells something gets it or nothing, not their text cut short, even if it is to be
-    /// shorter as well.
+    /// a part of it although nobody wished for less, a word or two, or the wish itself.
     pub fn is_old(&self, sentences: &[String]) -> Option<String> {
         let text = sentences.join(" ");
         let now = split(&self.now);
         let is_there = |sentence: &String| now.iter().any(|other| same(other, sentence));
-        let lacks = self.tells_of_home || !self.has_wished(&text);
-        let is_part = (self.wish.is_empty() || lacks) && sentences.iter().all(is_there);
+        let is_part = !asks_for_less(self.wish.said()) && sentences.iter().all(is_there);
         if same(&text, &self.now) || is_part {
             return Some("Diesen Text gibt es schon: Schreibe einen anderen.".to_owned());
         }

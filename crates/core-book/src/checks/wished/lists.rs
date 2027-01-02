@@ -23,6 +23,8 @@ pub const ABOUT_THE_TEXT: &str = "\
     rückblick sache satz stelle teil text texte vorschlag";
 /// Starts of words for its length, which is not about what was named before.
 pub const OF_ITS_LENGTH: &str = "ausführlich gekürz knapp kurz kürz lang läng";
+/// And of those that want less of it.
+pub const SHORTER: &str = "gekürz knapp kurz kürz";
 /// And of those in which it is counted.
 pub const LENGTHS: &str = "\
     absatz absätz abschnitt buchstab prozent satz sätz seite silbe wort wört zeichen zeile";

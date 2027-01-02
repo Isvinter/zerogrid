@@ -21,7 +21,7 @@ const PREFIXES: &str = "\
     weiter wieder zer zu zurück zusammen";
 /// Other words in "-te" and "-ten", beside those of [`IN_T`].
 const NOT_PAST: &str = "\
-    arbeiten beachten bedeuten berichten betrachten bieten bitten dürfte enthalten garten \
+    arbeiten beachten bedeuten berichten betrachten bieten bitte bitten dürfte enthalten garten \
     gestalten größte größten halten heute hinten hütte hütten karte karten kette kosten könnte \
     könnten leute minuten mitte möchten müsste orte reiten seite seiten sollte sollten starten \
     umgestalten unten warten worte zeiten";
