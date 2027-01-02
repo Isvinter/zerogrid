@@ -14,7 +14,7 @@ use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::AppError;
-use crate::app::{App, now_ms};
+use crate::app::{App, Inner, now_ms};
 use crate::regions::Maps;
 
 /// Terrain elevation replaces receiver elevation only if it is known for this
@@ -66,6 +66,17 @@ enum Outcome {
     Skipped,
 }
 
+/// A tour that is to be checked, as it is stored.
+enum Stored {
+    /// Its values are of newer rules. They stay as they are, whatever this build can read of
+    /// them: computing them anew here would send them back and forth with the newer build
+    /// without end.
+    OfNewerRules,
+    /// It is being recorded, or its points are not here or cannot be read.
+    Waiting,
+    Here(Box<(TrackRecord, Track)>),
+}
+
 /// The values a tour should have, see [`App::current_values`].
 struct Current {
     values: TourValues,
@@ -77,6 +88,20 @@ struct Current {
     terrain: bool,
     /// The terrain elevation could not be read.
     failed: bool,
+}
+
+fn stored(inner: &Inner, id: Uuid) -> Result<Stored, AppError> {
+    let storage = &inner.storage;
+    if matches!(storage.sections_of_newer_rules(id), Ok(true)) {
+        return Ok(Stored::OfNewerRules);
+    }
+    if inner.recording_track() == Some(id) || crate::sync::points_not_here(storage, id)? {
+        return Ok(Stored::Waiting);
+    }
+    Ok(match (storage.track(id), storage.load_track(id)) {
+        (Ok(record), Ok(track)) => Stored::Here(Box::new((record, track))),
+        _ => Stored::Waiting,
+    })
 }
 
 impl App {
@@ -135,6 +160,33 @@ impl App {
         }
     }
 
+    /// Whether a tour of the open account that had no values has some by now, or gets them
+    /// from [`App::refresh_tour_values`]. Not if that leaves it alone, as with values of newer
+    /// rules in a shape this build cannot read, or stores none. As slow as the refresh of
+    /// this one tour, whose values nobody knows before.
+    pub fn has_values_coming(&self, id: Uuid) -> Result<bool, AppError> {
+        let stamp = terrain_stamp(&self.shared.maps);
+        let (record, track) = {
+            let inner = self.shared.inner();
+            if let Ok(record) = inner.storage.track(id) {
+                let segments = inner.storage.segment_counts()?.get(&id).copied();
+                let fits = segments.zip(record.sections.as_ref());
+                if fits.is_some_and(|(segments, sections)| sections.fits(segments)) {
+                    return Ok(true);
+                }
+            }
+            let to_check = inner.storage.tours_to_check(stamp, SECTION_RULES_VERSION)?;
+            if !to_check.contains(&id) {
+                return Ok(false);
+            }
+            match stored(&inner, id)? {
+                Stored::Here(tour) => *tour,
+                Stored::OfNewerRules | Stored::Waiting => return Ok(false),
+            }
+        };
+        Ok(self.current_values(&record, &track).values.is_sound())
+    }
+
     /// Checks one tour; `None` if the scope of the app changed.
     fn refresh_tour(
         &self,
@@ -147,22 +199,14 @@ impl App {
             if inner.storage.scope() != scope {
                 return Ok(None);
             }
-            // Values of newer rules stay as they are, whatever this build can
-            // read of them: computing them anew here would send them back and
-            // forth with the newer build without end.
-            if matches!(inner.storage.sections_of_newer_rules(id), Ok(true)) {
-                inner.storage.set_sections_checked(id, stamp)?;
-                return Ok(Some(Outcome::Marked { failed: false }));
-            }
-            if inner.recording_track() == Some(id)
-                || crate::sync::points_not_here(&inner.storage, id)?
-            {
-                return Ok(Some(Outcome::Waiting));
-            }
-            // A damaged tour waits; the others go on.
-            match (inner.storage.track(id), inner.storage.load_track(id)) {
-                (Ok(record), Ok(track)) => (record, track),
-                _ => return Ok(Some(Outcome::Waiting)),
+            match stored(&inner, id)? {
+                Stored::OfNewerRules => {
+                    inner.storage.set_sections_checked(id, stamp)?;
+                    return Ok(Some(Outcome::Marked { failed: false }));
+                }
+                // The others go on.
+                Stored::Waiting => return Ok(Some(Outcome::Waiting)),
+                Stored::Here(tour) => *tour,
             }
         };
         let Current {
